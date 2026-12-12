@@ -27,7 +27,6 @@ WEBAPP_DIR = Path(__file__).parent / "webapp"
 bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
-WELCOME = (
     WELCOME = (
     "👋 <b>Добро пожаловать в OneMarket!</b>\n\n"
     "Мы продаём цифровые товары — быстро, удобно и по выгодным ценам:\n\n"
