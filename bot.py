@@ -28,13 +28,17 @@ bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
 WELCOME = (
-    "<b>Добро пожаловать в OneMarket!</b>\n\n"
-    "Мы продаём:\n"
-    "• Звёзды\n"
-    "• Премиум\n"
-    "• Пополнение Стим\n\n"
-    "Нажмите кнопку ниже."
+    WELCOME = (
+    "👋 <b>Добро пожаловать в OneMarket!</b>\n\n"
+    "Мы продаём цифровые товары — быстро, удобно и по выгодным ценам:\n\n"
+    "⭐ <b>Telegram Premium</b>\n"
+    "🌟 <b>Telegram Stars</b>\n"
+    "🎮 <b>Пополнение Steam</b>\n\n"
+    "🎁 В магазине есть <b>колесо удачи</b> — крутите и выигрывайте скидки и бонусные звёзды!\n\n"
+    "Как заказать: выберите товар, оформите заказ — менеджер сразу получит его и свяжется с вами для оплаты и выдачи.\n\n"
+    "Нажмите кнопку ниже 👇"
 )
+
 
 def shop_kb() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
