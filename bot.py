@@ -4,7 +4,8 @@ OneMarket: Telegram-бот + мини-приложение (один серви�
  - заказ из мини-приложения -> менеджеру (с @username) и копия покупателю
  - раздаёт webapp/index.html по https (адрес Railway)
 """
-import asyncio, html, json, logging, os
+import asyncio, hashlib, hmac, html, json, logging, os, time
+from urllib.parse import parse_qsl
 from pathlib import Path
 
 from aiohttp import web
@@ -27,21 +28,17 @@ bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
 WELCOME = (
-    "👋 <b>Добро пожаловать в OneMarket!</b>\n\n"
-    "Мы продаём цифровые товары — быстро, удобно и по выгодным ценам:\n\n"
-    "⭐ <b>Telegram Premium</b> — на 1, 3, 6 и 12 месяцев\n"
-    "🌟 <b>Telegram Stars</b> — от 50 до 500 звёзд\n"
-    "🎮 <b>Пополнение Steam</b> — от $1 до $10\n\n"
-    "🎁 В магазине есть <b>колесо удачи</b> — крутите и выигрывайте скидки и бонусные звёзды!\n\n"
-    "Как заказать: выберите товар, оформите заказ — менеджер сразу получит его и свяжется с вами "
-    "для оплаты и выдачи.\n\n"
-    "Нажмите кнопку ниже 👇"
+    "<b>Добро пожаловать в OneMarket!</b>\n\n"
+    "Мы продаём:\n"
+    "• Звёзды\n"
+    "• Премиум\n"
+    "• Пополнение Стим\n\n"
+    "Нажмите кнопку ниже."
 )
 
 def shop_kb() -> ReplyKeyboardMarkup:
-    # sendData из мини-приложения работает только с кнопки обычной клавиатуры
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text="🛒 Открыть магазин", web_app=WebAppInfo(url=WEBAPP_URL))]],
+        keyboard=[[KeyboardButton(text="Открыть магазин", web_app=WebAppInfo(url=WEBAPP_URL))]],
         resize_keyboard=True,
     )
 
@@ -64,49 +61,69 @@ def build_order_text(order: dict) -> tuple[str, int]:
     total = int(subtotal * (100 - discount) / 100 + 0.5)
     text = "<b>Товары:</b>\n" + "\n".join(lines)
     if discount:
-        text += f"\n\n🏷 Скидка: {discount}%"
+        text += f"\n\nСкидка: {discount}%"
     if bonus:
-        text += f"\n🎁 Бонус: {min(bonus, 100)} Звёзд"
-    text += f"\n\n💰 <b>Сумма: {total} ₽</b>"
+        text += f"\nБонус: {min(bonus, 100)} Звёзд"
+    text += f"\n\n<b>Сумма: {total} ₽</b>"
     return text, total
 
 @dp.message(CommandStart())
 async def start(m: Message):
     await m.answer(WELCOME, reply_markup=shop_kb())
 
-@dp.message(F.web_app_data)
-async def got_order(m: Message):
-    try:
-        order = json.loads(m.web_app_data.data)
-        body, _ = build_order_text(order)
-        num = int(order.get("id") or 0)
-    except Exception:
-        logging.exception("bad order")
-        await m.answer("😕 Не удалось обработать заказ. Попробуйте оформить ещё раз.", reply_markup=shop_kb())
-        return
+def check_init_data(init_data: str) -> dict:
+    """Проверка подписи Telegram: возвращает данные пользователя или бросает ошибку."""
+    pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+    got_hash = pairs.pop("hash", "")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(calc, got_hash):
+        raise ValueError("bad signature")
+    if time.time() - int(pairs.get("auth_date", 0)) > 86400:
+        raise ValueError("expired")
+    return json.loads(pairs["user"])
 
-    u = m.from_user
-    if u.username:
-        who = f"@{u.username}"
+async def process_order(u: dict, order: dict):
+    body, _ = build_order_text(order)
+    num = int(order.get("id") or 0)
+    uid = u["id"]
+    if u.get("username"):
+        who = f"@{u['username']}"
     else:
-        who = f'<a href="tg://user?id={u.id}">{html.escape(u.full_name)}</a> (username нет)'
+        name = html.escape((u.get("first_name", "") + " " + u.get("last_name", "")).strip() or "Покупатель")
+        who = f'<a href="tg://user?id={uid}">{name}</a> (username нет)'
 
-    # менеджеру
+    # менеджеру (если не получится — вернём ошибку приложению)
     await bot.send_message(
         MANAGER_ID,
-        f"🛒 <b>Новый заказ #{num}</b>\n\n{body}\n\n👤 Покупатель: {who}\n🆔 ID: <code>{u.id}</code>",
+        f"<b>Новый заказ #{num}</b>\n\n{body}\n\nПокупатель: {who}\nID: <code>{uid}</code>",
     )
     # покупателю: поздравление + копия заказа
-    await m.answer(
-        f"🎉 <b>Поздравляем, вы успешно сделали заказ #{num}!</b>\n\n"
-        f"Ваш заказ:\n{body}\n\n"
-        f"⏳ Ожидайте ответа менеджера — он свяжется с вами в ближайшее время.",
-        reply_markup=shop_kb(),
-    )
+    try:
+        await bot.send_message(
+            uid,
+            f"<b>Поздравляем, вы успешно сделали заказ #{num}!</b>\n\n"
+            f"Ваш заказ:\n{body}\n\n"
+            f"Ожидайте ответа менеджера — он свяжется с вами в ближайшее время.",
+            reply_markup=shop_kb(),
+        )
+    except Exception:
+        logging.exception("не удалось написать покупателю")
 
 # ---------- веб-сервер для мини-приложения ----------
 async def index(_):
     return web.FileResponse(WEBAPP_DIR / "index.html")
+
+async def order_api(request: web.Request):
+    try:
+        data = await request.json()
+        user = check_init_data(data["initData"])
+        await process_order(user, data["order"])
+        return web.json_response({"ok": True})
+    except Exception as e:
+        logging.exception("ORDER FAILED (проверьте MANAGER_ID и что менеджер нажал /start у бота)")
+        return web.json_response({"ok": False, "error": type(e).__name__}, status=500)
 
 async def health(_):
     return web.Response(text="ok")
@@ -115,12 +132,19 @@ async def main():
     app = web.Application()
     app.router.add_get("/", index)
     app.router.add_get("/health", health)
+    app.router.add_post("/order", order_api)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
     logging.info("Web on :%s, WEBAPP_URL=%s", PORT, WEBAPP_URL or "(не задан!)")
     if not WEBAPP_URL:
         logging.warning("WEBAPP_URL пуст: включите домен в Railway или задайте переменную WEBAPP_URL")
+    # самопроверка: дойдёт ли сообщение менеджеру
+    try:
+        await bot.send_message(MANAGER_ID, "Бот запущен. Заказы будут приходить сюда.")
+    except Exception as e:
+        logging.error("!!! Не могу написать менеджеру (MANAGER_ID=%s): %s. "
+                      "Менеджер должен нажать /start у бота, а ID должен быть числовым.", MANAGER_ID, e)
     await bot.delete_webhook(drop_pending_updates=False)
     await dp.start_polling(bot)
 
