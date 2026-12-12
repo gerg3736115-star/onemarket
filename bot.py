@@ -128,14 +128,27 @@ async def order_api(request: web.Request):
         logging.exception("ORDER FAILED (проверьте MANAGER_ID и что менеджер нажал /start у бота)")
         return web.json_response({"ok": False, "error": type(e).__name__}, status=500)
 
+@web.middleware
+async def cors(request, handler):
+    # нужно, когда магазин лежит на другом домене (например GitHub Pages)
+    resp = await handler(request)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
+
+async def order_options(_):
+    return web.Response()
+
 async def health(_):
     return web.Response(text="ok")
 
 async def main():
-    app = web.Application()
+    app = web.Application(middlewares=[cors])
     app.router.add_get("/", index)
     app.router.add_get("/health", health)
     app.router.add_post("/order", order_api)
+    app.router.add_route("OPTIONS", "/order", order_options)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
