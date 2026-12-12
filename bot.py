@@ -27,7 +27,7 @@ WEBAPP_DIR = Path(__file__).parent / "webapp"
 bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
-    WELCOME = (
+WELCOME = (
     "👋 <b>Добро пожаловать в OneMarket!</b>\n\n"
     "Мы продаём цифровые товары — быстро, удобно и по выгодным ценам:\n\n"
     "⭐ <b>Telegram Premium</b>\n"
@@ -38,8 +38,8 @@ dp = Dispatcher()
     "Нажмите кнопку ниже 👇"
 )
 
-
 def shop_kb() -> ReplyKeyboardMarkup:
+    # sendData из мини-приложения работает только с кнопки обычной клавиатуры
     return ReplyKeyboardMarkup(
         keyboard=[[KeyboardButton(text="Открыть магазин", web_app=WebAppInfo(url=WEBAPP_URL))]],
         resize_keyboard=True,
